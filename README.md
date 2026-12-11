@@ -507,7 +507,7 @@ Every alert records rule, component, target, severity, title, human-readable rea
 - Vulnerability intelligence is replaced on each refresh. CVEs older than `cveDays` are pruned unless a product lookup still uses them.
 - Ranges of 1h and longer are read from SQLite and bucketed server-side to about 300 points.
 - **Retention:** every hour, samples, drive rows, network checks and *resolved* alerts older than `retentionDays` (default 7, max 90) are deleted.
-- **What is stored:** numeric metrics, drive mount points, alert records, and for each network check its target id, status, timings, HTTP status, certificate days left and a one-line error. Process names, paths and command lines are **never** written to disk. Hostname is only shown live.
+- **What is stored:** numeric metrics, drive mount points, alert records, for each network check its target id, status, timings, HTTP status, certificate days left and a one-line error, and for each saved scan its target and full report, including service banners. Process names, paths and command lines are **never** written to disk. Hostname is only shown live.
 - Location: `%APPDATA%\NetPulse\history.db` (override with `-data-dir`).
 
 ## API overview
@@ -766,12 +766,12 @@ Design choices that keep overhead low:
 ## Privacy
 
 - All telemetry is collected, analysed and stored locally. There is no telemetry upload, no analytics and no update check.
-- **Ask Pulse is the only feature that sends data off the machine**, and only when an API key is set *and* you ask a question. Each question sends the data listed in [Ask Pulse](#ask-pulse-ai-assistant) to the Anthropic API. The hostname, file paths, monitored target addresses and the history database are never sent. Leave `ANTHROPIC_API_KEY` unset to keep Net-Pulse fully offline.
+- **Ask Pulse is the only feature that sends your data off the machine**, and only when an API key is set *and* you ask a question. Each question sends the data listed in [Ask Pulse](#ask-pulse-ai-assistant) to the Anthropic API. The hostname, file paths, monitored and scanned addresses and the history database are never sent. Leave `ANTHROPIC_API_KEY` unset, and vulnerability intelligence off, to keep Net-Pulse fully offline apart from the targets you check.
 - The API is loopback-only by default, with host-header checks.
 - Throughput monitoring reads per-interface byte counters only. It never captures or inspects packets, connections, hostnames or URLs.
 - **Network targets and scans are the agent's other outbound connections**, and only to the hosts you add or scan. Requests identify themselves with the `net-pulse/2.0` user agent.
 - **Vulnerability intelligence** is off until you turn it on. It then downloads public feeds from `cisa.gov` and `services.nvd.nist.gov`. Product lookups send the NVD the name of detected software (for example `cpe:2.3:a:openbsd:openssh`), never the host it was found on.
-- The history database holds numeric metrics, drive mount points and alert records. Process names and paths appear live in the UI but are never persisted.
+- The history database holds numeric metrics, drive mount points, alert records, network check results, your saved scans (target, open ports, banners and identified software) and the downloaded public vulnerability data. Process names and paths appear live in the UI but are never persisted.
 - Deleting `%APPDATA%\NetPulse` removes all stored data.
 - Any off-device feature is opt-in and clearly labelled: Ask Pulse, vulnerability intelligence, and checks of the network targets you configure or scan.
 
