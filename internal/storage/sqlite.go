@@ -18,9 +18,10 @@ import (
 	_ "github.com/ncruces/go-sqlite3/embed"
 )
 
-// schemaVersion 2 added net_checks. Every statement in schema is
-// idempotent, so a version 1 database upgrades by running it again.
-const schemaVersion = 2
+// schemaVersion 2 added net_checks, 3 added scans and the intel tables.
+// Every statement in schema is idempotent, so older databases upgrade by
+// running it again.
+const schemaVersion = 3
 
 const schema = `
 CREATE TABLE IF NOT EXISTS samples (
@@ -73,6 +74,53 @@ CREATE TABLE IF NOT EXISTS net_checks (
 	cert_days   INTEGER,
 	problem     TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (target, ts)
+);
+CREATE TABLE IF NOT EXISTS scans (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	ts         INTEGER NOT NULL,
+	owner      TEXT NOT NULL DEFAULT '',
+	target     TEXT NOT NULL,
+	host       TEXT NOT NULL,
+	open_ports INTEGER NOT NULL DEFAULT 0,
+	findings   INTEGER NOT NULL DEFAULT 0,
+	worst      TEXT NOT NULL DEFAULT '',
+	data       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS scans_owner_ts ON scans (owner, ts);
+CREATE TABLE IF NOT EXISTS intel_cves (
+	id          TEXT PRIMARY KEY,
+	published   INTEGER NOT NULL,
+	severity    TEXT NOT NULL DEFAULT '',
+	score       REAL,
+	kev         INTEGER NOT NULL DEFAULT 0,
+	search      TEXT NOT NULL DEFAULT '',
+	data        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS intel_cves_published ON intel_cves (published);
+CREATE TABLE IF NOT EXISTS intel_kev (
+	cve        TEXT PRIMARY KEY,
+	date_added INTEGER NOT NULL,
+	ransomware INTEGER NOT NULL DEFAULT 0,
+	search     TEXT NOT NULL DEFAULT '',
+	data       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS intel_advisories (
+	link      TEXT PRIMARY KEY,
+	published INTEGER NOT NULL,
+	data      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS intel_products (
+	cpe        TEXT PRIMARY KEY,
+	fetched_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS intel_product_cves (
+	cpe TEXT NOT NULL,
+	cve TEXT NOT NULL,
+	PRIMARY KEY (cpe, cve)
+);
+CREATE TABLE IF NOT EXISTS intel_sources (
+	source TEXT PRIMARY KEY,
+	data   TEXT NOT NULL
 );
 `
 
@@ -264,6 +312,7 @@ func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
 		`DELETE FROM disk_usage WHERE ts < ?`,
 		`DELETE FROM alerts WHERE resolved_at IS NOT NULL AND resolved_at < ?`,
 		`DELETE FROM net_checks WHERE ts < ?`,
+		`DELETE FROM scans WHERE ts < ?`,
 	} {
 		res, err := s.db.ExecContext(ctx, q, cutoff)
 		if err != nil {

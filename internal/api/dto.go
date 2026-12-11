@@ -6,9 +6,11 @@ import (
 	"github.com/dirirahmed/Net-Pulse/internal/ai"
 	"github.com/dirirahmed/Net-Pulse/internal/analyzer"
 	"github.com/dirirahmed/Net-Pulse/internal/config"
+	"github.com/dirirahmed/Net-Pulse/internal/intel"
 	"github.com/dirirahmed/Net-Pulse/internal/models"
 	"github.com/dirirahmed/Net-Pulse/internal/netwatch"
 	"github.com/dirirahmed/Net-Pulse/internal/result"
+	"github.com/dirirahmed/Net-Pulse/internal/security"
 )
 
 // Response shapes. Telemetry structs from models are embedded as-is; these
@@ -154,8 +156,43 @@ type ScanRequest struct {
 	Ports  string   `json:"ports,omitempty"`
 }
 
+// ScanResponse is a scan with its security analysis. ID is 0 and Saved
+// false when scan history is unavailable.
 type ScanResponse struct {
-	Report result.Report `json:"report"`
+	ID       int64           `json:"id"`
+	Saved    bool            `json:"saved"`
+	Report   result.Report   `json:"report"`
+	Security security.Report `json:"security"`
+}
+
+type ScanListResponse struct {
+	Scans []models.ScanSummary `json:"scans"`
+}
+
+type CompareResponse struct {
+	From models.ScanSummary `json:"from"`
+	To   models.ScanSummary `json:"to"`
+	Diff security.Diff      `json:"diff"`
+}
+
+type IntelSummaryResponse struct {
+	Status  intel.Status  `json:"status"`
+	Summary intel.Summary `json:"summary"`
+}
+
+type CVEListResponse struct {
+	CVEs  []intel.CVE `json:"cves"`
+	Total int         `json:"total"`
+	Days  int         `json:"days"`
+}
+
+type KEVListResponse struct {
+	KEV   []intel.KEV `json:"kev"`
+	Total int         `json:"total"`
+}
+
+type AdvisoryListResponse struct {
+	Advisories []intel.Advisory `json:"advisories"`
 }
 
 type errorResponse struct {

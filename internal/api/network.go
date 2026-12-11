@@ -14,10 +14,10 @@ import (
 
 	"github.com/dirirahmed/Net-Pulse/internal/config"
 	"github.com/dirirahmed/Net-Pulse/internal/engine"
+	"github.com/dirirahmed/Net-Pulse/internal/fingerprint"
 	"github.com/dirirahmed/Net-Pulse/internal/models"
 	"github.com/dirirahmed/Net-Pulse/internal/netwatch"
 	"github.com/dirirahmed/Net-Pulse/internal/probe"
-	"github.com/dirirahmed/Net-Pulse/internal/result"
 	"github.com/dirirahmed/Net-Pulse/internal/safety"
 )
 
@@ -30,7 +30,7 @@ type Network interface {
 	ActiveAlerts() []models.Alert
 	History(ctx context.Context, id string, period time.Duration, maxPoints int) ([]models.NetCheckPoint, time.Duration, error)
 	Uptime(ctx context.Context, id string, period time.Duration) (models.NetUptime, error)
-	Scan(ctx context.Context, req netwatch.ScanRequest) (result.Report, error)
+	Scan(ctx context.Context, req netwatch.ScanRequest) (netwatch.ScanOutcome, error)
 	CheckAllowed(ctx context.Context, raw string) error
 	Reconfigure()
 }
@@ -258,7 +258,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rep, err := s.net.Scan(r.Context(), netwatch.ScanRequest{Target: target, Checks: checks, Ports: ports})
+	out, err := s.net.Scan(r.Context(), netwatch.ScanRequest{Target: target, Checks: checks, Ports: ports})
 	switch {
 	case errors.Is(err, netwatch.ErrScanBusy):
 		writeError(w, http.StatusTooManyRequests, err.Error())
@@ -267,7 +267,12 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 		s.writeBlocked(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, ScanResponse{Report: rep})
+	if out.Services == nil {
+		out.Services = []fingerprint.Service{}
+	}
+	sec := s.analyze(r.Context(), out.Report, out.Services)
+	id := s.saveScan(r.Context(), owner(r), storedScan{Report: out.Report, Services: out.Services}, sec)
+	writeJSON(w, http.StatusOK, ScanResponse{ID: id, Saved: id != 0, Report: out.Report, Security: sec})
 }
 
 // writeBlocked reports a guard refusal as 422 with a hint, and anything else

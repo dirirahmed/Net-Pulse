@@ -20,5 +20,6 @@
     "slowResponseMs": 1500,
     "certExpiry": { "warningDays": 21, "criticalDays": 7 },
     "targets": []
-  }
+  },
+  "intel": { "enabled": false, "cveDays": 30, "refreshHours": 24 }
 }

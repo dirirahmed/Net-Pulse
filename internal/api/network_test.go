@@ -29,6 +29,7 @@ type fakeNetwork struct {
 	// statuses and alerts, when set, replace the defaults derived from config.
 	statuses []netwatch.TargetStatus
 	alerts   []models.Alert
+	outcome  *netwatch.ScanOutcome
 }
 
 func (f *fakeNetwork) Targets() []netwatch.TargetStatus {
@@ -71,12 +72,15 @@ func (f *fakeNetwork) History(_ context.Context, id string, _ time.Duration, _ i
 func (f *fakeNetwork) Uptime(context.Context, string, time.Duration) (models.NetUptime, error) {
 	return models.NetUptime{Checks: 4, Up: 3, Down: 1}, f.uptimeErr
 }
-func (f *fakeNetwork) Scan(_ context.Context, req netwatch.ScanRequest) (result.Report, error) {
+func (f *fakeNetwork) Scan(_ context.Context, req netwatch.ScanRequest) (netwatch.ScanOutcome, error) {
 	f.lastScan = &req
 	if f.scanErr != nil {
-		return result.Report{}, f.scanErr
+		return netwatch.ScanOutcome{}, f.scanErr
 	}
-	return result.Report{Target: req.Target, Notes: []string{"fake"}}, nil
+	if f.outcome != nil {
+		return *f.outcome, nil
+	}
+	return netwatch.ScanOutcome{Report: result.Report{Target: req.Target, Notes: []string{"fake"}}}, nil
 }
 func (f *fakeNetwork) CheckAllowed(context.Context, string) error {
 	if f.blockAdd {

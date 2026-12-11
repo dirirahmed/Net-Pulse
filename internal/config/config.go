@@ -83,6 +83,18 @@ type Config struct {
 	AlertCooldownSeconds   int        `json:"alertCooldownSeconds"`
 	Thresholds             Thresholds `json:"thresholds"`
 	Network                Network    `json:"network"`
+	Intel                  Intel      `json:"intel"`
+}
+
+// Intel configures the vulnerability intelligence feeds (internal/intel).
+type Intel struct {
+	// Enabled turns on background downloads from CISA and the NVD. Off by
+	// default: it is outbound traffic the user should choose.
+	Enabled bool `json:"enabled"`
+	// CVEDays is how far back recently published CVEs are kept.
+	CVEDays int `json:"cveDays"`
+	// RefreshHours is how often each feed is refreshed.
+	RefreshHours int `json:"refreshHours"`
 }
 
 // Clone returns a deep copy. Config holds a slice, so a plain struct copy
@@ -117,6 +129,7 @@ func Default() Config {
 			CertExpiry:           CertExpiry{WarningDays: 21, CriticalDays: 7},
 			Targets:              []NetTarget{},
 		},
+		Intel: Intel{Enabled: false, CVEDays: 30, RefreshHours: 24},
 	}
 }
 
@@ -152,6 +165,8 @@ func (c Config) Validate() error {
 	check(t.SustainedCPU.WindowMinutes >= 1 && t.SustainedCPU.WindowMinutes <= 25,
 		"sustainedCpu.windowMinutes must be between 1 and 25")
 	errs = append(errs, c.Network.validate()...)
+	check(c.Intel.CVEDays >= 7 && c.Intel.CVEDays <= 120, "intel.cveDays must be between 7 and 120")
+	check(c.Intel.RefreshHours >= 6 && c.Intel.RefreshHours <= 168, "intel.refreshHours must be between 6 and 168")
 	return errors.Join(errs...)
 }
 

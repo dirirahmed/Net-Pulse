@@ -3,12 +3,14 @@ package netwatch
 import (
 	"context"
 	"errors"
+	"net"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/dirirahmed/Net-Pulse/internal/config"
 	"github.com/dirirahmed/Net-Pulse/internal/engine"
+	"github.com/dirirahmed/Net-Pulse/internal/fingerprint"
 	"github.com/dirirahmed/Net-Pulse/internal/result"
 	"github.com/dirirahmed/Net-Pulse/internal/safety"
 )
@@ -38,7 +40,7 @@ func TestScanAppliesGuardAndLimits(t *testing.T) {
 	rep, err := svc.Scan(context.Background(), ScanRequest{
 		Target: mustTarget(t, "93.184.215.14"), Checks: engine.Checks{Ports: true, TCP: true}, Ports: []int{22, 443},
 	})
-	if err != nil || rep.Target.Host != "93.184.215.14" {
+	if err != nil || rep.Report.Target.Host != "93.184.215.14" {
 		t.Fatalf("scan: %+v %v", rep, err)
 	}
 	if got.Dialer == nil || got.Dialer.Control == nil {
@@ -117,5 +119,41 @@ func TestCheckAllowed(t *testing.T) {
 	}
 	if err := svc.CheckAllowed(context.Background(), "ftp://x"); err == nil || errors.As(err, &blocked) {
 		t.Errorf("invalid target should be a parse error, got %v", err)
+	}
+}
+
+func TestScanIdentifiesServicesThroughTheGuard(t *testing.T) {
+	var grabbed []int
+	var dialer *net.Dialer
+	c := config.Default()
+	svc := New(Options{Config: config.NewStore("", c), Logger: quiet,
+		Runner: func(_ context.Context, tg result.Target, _ engine.Options) result.Report {
+			return result.Report{
+				Target: result.Target{Host: "93.184.215.14"},
+				Ports: &result.PortScanResult{Results: []result.PortResult{
+					{Port: 22, Status: result.StatusOpen}, {Port: 25, Status: result.StatusClosed}, {Port: 443, Status: result.StatusOpen},
+				}},
+				HTTP: &result.HTTPResult{Status: result.StatusOK, URL: "https://93.184.215.14/", Headers: map[string]string{"Server": "nginx/1.18.0"}},
+			}
+		},
+		Grab: func(_ context.Context, host string, ports []int, o fingerprint.Options) []fingerprint.Service {
+			grabbed, dialer = ports, o.Dialer
+			s := fingerprint.Parse("ssh", []byte("SSH-2.0-OpenSSH_8.2p1\r\n"))
+			s.Port = 22
+			return []fingerprint.Service{s}
+		},
+	})
+	out, err := svc.Scan(context.Background(), ScanRequest{Target: mustTarget(t, "93.184.215.14"), Checks: engine.All()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(grabbed) != 2 || grabbed[0] != 22 || grabbed[1] != 443 {
+		t.Errorf("grabbed ports = %v, want only the open ones", grabbed)
+	}
+	if dialer == nil || dialer.Control == nil {
+		t.Error("banner grabbing must dial through the guard")
+	}
+	if len(out.Services) != 2 || out.Services[0].Product != "openssh" || out.Services[1].Product != "nginx" || out.Services[1].Port != 443 {
+		t.Errorf("services = %+v", out.Services)
 	}
 }

@@ -86,3 +86,24 @@ func (u NetUptime) Percent() *float64 {
 	p := float64(u.Up+u.Degraded) / float64(u.Checks) * 100
 	return &p
 }
+
+// ScanSummary is one saved on-demand scan in a list.
+type ScanSummary struct {
+	ID        int64     `json:"id"`
+	Time      time.Time `json:"time"`
+	Target    string    `json:"target"`
+	Host      string    `json:"host"`
+	OpenPorts int       `json:"openPorts"`
+	// Findings and Worst describe the security analysis the last time the
+	// scan was viewed; they can change as vulnerability data is updated.
+	Findings int    `json:"findings"`
+	Worst    string `json:"worst,omitempty"`
+}
+
+// ScanRecord is a saved scan with its data (JSON of the report and the
+// identified services).
+type ScanRecord struct {
+	ScanSummary
+	Owner string `json:"-"`
+	Data  []byte `json:"-"`
+}

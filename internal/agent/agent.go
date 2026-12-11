@@ -23,6 +23,7 @@ import (
 	"github.com/dirirahmed/Net-Pulse/internal/api"
 	"github.com/dirirahmed/Net-Pulse/internal/collector"
 	"github.com/dirirahmed/Net-Pulse/internal/config"
+	"github.com/dirirahmed/Net-Pulse/internal/intel"
 	"github.com/dirirahmed/Net-Pulse/internal/monitor"
 	"github.com/dirirahmed/Net-Pulse/internal/netwatch"
 	"github.com/dirirahmed/Net-Pulse/internal/storage"
@@ -93,13 +94,15 @@ func Run(ctx context.Context, args []string, stderr io.Writer) error {
 
 	var store monitor.Store
 	var netStore netwatch.Store // stays a nil interface when the database is unavailable
+	var intelStore intel.Store
+	var scanStore api.ScanStore
 	dbPath := filepath.Join(*dataDir, "history.db")
 	db, dbErr := storage.Open(dbPath)
 	if dbErr != nil {
 		log.Error("history database unavailable; continuing with live data only", "path", dbPath, "err", dbErr)
 	} else {
 		defer db.Close()
-		store, netStore = db, db
+		store, netStore, intelStore, scanStore = db, db, db, db
 		if n, err := db.CloseDanglingAlerts(ctx, time.Now()); err == nil && n > 0 {
 			log.Info("closed alerts left open by previous run", "count", n)
 		}
@@ -121,7 +124,18 @@ func Run(ctx context.Context, args []string, stderr io.Writer) error {
 	if !bundled {
 		log.Warn("frontend not bundled; API only (run `npm run build` in web/ before `go build` to embed it)")
 	}
-	handler := api.New(mon, cfgStore, static, log).WithNetwork(nw).WithDemo(*demo)
+	// Vulnerability intelligence: background feed sync and CVE lookups for
+	// scanned products. Opt-in locally; always on in the public demo.
+	nvdKey := os.Getenv(intel.EnvNVDKey)
+	intelSvc := intel.New(intel.Options{
+		Config: cfgStore, Store: intelStore, Fetcher: intel.NewClient(nvdKey), HasKey: nvdKey != "", Logger: log, Force: *demo,
+	})
+	log.Info("vulnerability intelligence", "enabled", intelSvc.Enabled(), "nvdKey", nvdKey != "")
+
+	handler := api.New(mon, cfgStore, static, log).WithNetwork(nw).WithIntel(intelSvc).WithDemo(*demo)
+	if scanStore != nil {
+		handler.WithScans(scanStore)
+	}
 	if *demo {
 		// A public demo must not spend anyone's API credit, so the key is
 		// not even read.
@@ -157,6 +171,11 @@ func Run(ctx context.Context, args []string, stderr io.Writer) error {
 		nw.Run(ctx)
 		close(netDone)
 	}()
+	intelDone := make(chan struct{})
+	go func() {
+		intelSvc.Run(ctx)
+		close(intelDone)
+	}()
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("http server stopped", "err", err)
@@ -177,6 +196,7 @@ func Run(ctx context.Context, args []string, stderr io.Writer) error {
 	srv.Shutdown(shutdownCtx)
 	<-done
 	<-netDone
+	<-intelDone
 	return nil
 }
 

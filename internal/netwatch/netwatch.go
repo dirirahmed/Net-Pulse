@@ -18,6 +18,7 @@ import (
 	"github.com/dirirahmed/Net-Pulse/internal/analyzer"
 	"github.com/dirirahmed/Net-Pulse/internal/config"
 	"github.com/dirirahmed/Net-Pulse/internal/engine"
+	"github.com/dirirahmed/Net-Pulse/internal/fingerprint"
 	"github.com/dirirahmed/Net-Pulse/internal/models"
 	"github.com/dirirahmed/Net-Pulse/internal/result"
 	"github.com/dirirahmed/Net-Pulse/internal/safety"
@@ -63,6 +64,8 @@ type Options struct {
 	Logger *slog.Logger
 	Runner Runner           // nil means engine.Run
 	Now    func() time.Time // nil means time.Now; tests pin it
+	// Grab overrides banner grabbing (tests); nil means fingerprint.Grab.
+	Grab func(ctx context.Context, host string, ports []int, o fingerprint.Options) []fingerprint.Service
 }
 
 // TargetStatus is the live view of one monitored target.
@@ -100,6 +103,7 @@ type Service struct {
 	store Store
 	log   *slog.Logger
 	run   Runner
+	grab  func(ctx context.Context, host string, ports []int, o fingerprint.Options) []fingerprint.Service
 	now   func() time.Time
 	wake  chan struct{}
 	sem   chan struct{}
@@ -117,7 +121,7 @@ type Service struct {
 
 func New(o Options) *Service {
 	s := &Service{
-		cfg: o.Config, store: o.Store, log: o.Logger, run: o.Runner, now: o.Now,
+		cfg: o.Config, store: o.Store, log: o.Logger, run: o.Runner, now: o.Now, grab: o.Grab,
 		wake: make(chan struct{}, 1), sem: make(chan struct{}, maxConcurrentChecks),
 		targets: map[string]*targetState{}, alerts: analyzer.NewAlertEngine(), active: []models.Alert{},
 	}
@@ -126,6 +130,9 @@ func New(o Options) *Service {
 	}
 	if s.run == nil {
 		s.run = engine.Run
+	}
+	if s.grab == nil {
+		s.grab = fingerprint.Grab
 	}
 	if s.now == nil {
 		s.now = time.Now

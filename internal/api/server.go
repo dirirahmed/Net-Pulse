@@ -46,6 +46,8 @@ type Server struct {
 	ai     Assistant // optional; nil or disabled when no API key is set
 	net    Network   // optional; nil disables the network endpoints
 
+	intel     Intel        // optional vulnerability intelligence (security.go)
+	scans     ScanStore    // optional scan history
 	demo      bool         // public read-only showcase (demo.go)
 	scanLimit *rateLimiter // demo only
 }
@@ -82,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/analysis", s.handleAnalysis)
 	mux.HandleFunc("POST /api/ai/ask", s.handleAsk)
 	s.networkRoutes(mux)
+	s.securityRoutes(mux)
 	// Liveness for hosting platforms: answers before the first sample, unlike
 	// /api/health.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -91,7 +94,7 @@ func (s *Server) Handler() http.Handler {
 		writeError(w, http.StatusNotFound, "unknown endpoint")
 	})
 	mux.Handle("/", s.staticHandler())
-	return s.recoverer(s.localOnly(securityHeaders(mux)))
+	return s.recoverer(s.localOnly(s.visitor(securityHeaders(mux))))
 }
 
 func (s *Server) snapshot(w http.ResponseWriter) (models.Snapshot, bool) {
@@ -277,6 +280,9 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	s.src.Reconfigure()
 	if s.net != nil {
 		s.net.Reconfigure()
+	}
+	if s.intel != nil {
+		s.intel.Kick()
 	}
 	s.log.Info("settings updated")
 	writeJSON(w, http.StatusOK, s.settingsResponse(next))
