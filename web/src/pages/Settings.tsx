@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Banner, Panel } from "../components/ui";
 import type { ThemePref } from "../hooks/useTheme";
 import { api } from "../services/api";
-import type { Config, NetworkConfig, Threshold } from "../types/api";
+import type { Config, IntelConfig, NetworkConfig, Threshold } from "../types/api";
 
 type ThresholdKey = "cpuUsage" | "memoryUsage" | "cpuTemperature" | "gpuTemperature";
 
@@ -84,6 +84,7 @@ export function Settings({
   const setTh = (key: ThresholdKey | "diskFreePercent", patch: Partial<Threshold>) =>
     setCfg({ ...cfg, thresholds: { ...cfg.thresholds, [key]: { ...cfg.thresholds[key], ...patch } } });
   const setNet = (patch: Partial<NetworkConfig>) => setCfg({ ...cfg, network: { ...cfg.network, ...patch } });
+  const setIntel = (patch: Partial<IntelConfig>) => setCfg({ ...cfg, intel: { ...cfg.intel, ...patch } });
   const dirty = JSON.stringify(cfg) !== JSON.stringify(saved);
   // Empty number inputs become NaN, which JSON encodes as null.
   const incomplete = JSON.stringify(cfg).includes("null");
@@ -257,6 +258,49 @@ export function Settings({
               </span>
               <span className="field-hint">Alert when a monitored TLS certificate has this many days or fewer left.</span>
             </div>
+          </div>
+        </div>
+      </Panel>
+
+      <Panel
+        title="Vulnerability intelligence"
+        aside={
+          <a className="subtle-link small" href="#/security">
+            Open Security
+          </a>
+        }
+      >
+        <div className="fields">
+          <label className="field toggle-field">
+            <span className="toggle-row">
+              <input type="checkbox" checked={cfg.intel.enabled} onChange={(e) => setIntel({ enabled: e.target.checked })} />
+              <span className="field-label">Download vulnerability intelligence</span>
+            </span>
+            <span className="field-hint">
+              Fetches CISA's Known Exploited Vulnerabilities catalog, recent CVEs from the NIST NVD and CISA advisories in the background,
+              and checks the software versions your scans identify against them. It sends no data about this PC; product lookups name the
+              detected software (for example OpenSSH) to the NVD. Off by default because it is outbound traffic.
+            </span>
+          </label>
+          <div className="grid-2 fields-row">
+            <NumberField
+              label="Keep recent CVEs for"
+              unit="days"
+              min={7}
+              max={120}
+              value={cfg.intel.cveDays}
+              onChange={(v) => setIntel({ cveDays: v })}
+              hint="CVEs published in this window are kept for browsing. Product lookups keep their own CVEs."
+            />
+            <NumberField
+              label="Refresh feeds every"
+              unit="hours"
+              min={6}
+              max={168}
+              value={cfg.intel.refreshHours}
+              onChange={(v) => setIntel({ refreshHours: v })}
+              hint="How often each feed is downloaded again."
+            />
           </div>
         </div>
       </Panel>

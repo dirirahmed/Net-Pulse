@@ -47,6 +47,7 @@ type Server struct {
 	net    Network   // optional; nil disables the network endpoints
 
 	intel     Intel        // optional vulnerability intelligence (security.go)
+	version   string       // build version, shown in reports
 	scans     ScanStore    // optional scan history
 	demo      bool         // public read-only showcase (demo.go)
 	scanLimit *rateLimiter // demo only

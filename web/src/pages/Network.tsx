@@ -22,6 +22,7 @@ import {
   validateTarget,
 } from "../lib/network";
 import type { Tone } from "../lib/status";
+import { SecurityFindings } from "../components/SecurityFindings";
 import { ApiError, api } from "../services/api";
 import {
   CHECK_KEYS,
@@ -30,6 +31,7 @@ import {
   type ProbeStatus,
   type RangeKey,
   type ScanReport,
+  type ScanResponse,
   type TargetView,
 } from "../types/api";
 
@@ -438,7 +440,23 @@ function ScanPanel({ allowPrivate, onMonitored, readOnly }: { allowPrivate: bool
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<{ msg: string; blocked: boolean } | null>(null);
   const [report, setReport] = useState<ScanReport | null>(null);
+  const [scan, setScan] = useState<ScanResponse | null>(null);
   const [monitorMsg, setMonitorMsg] = useState<string | null>(null);
+
+  // CVE lookups for newly seen products finish in the background; refresh
+  // the saved scan until they are done.
+  useEffect(() => {
+    if (!scan?.saved || scan.security.pendingLookups === 0) return;
+    const t = window.setTimeout(() => {
+      api
+        .getScan(scan.id)
+        .then(setScan)
+        .catch(() => {
+          /* keep the first result */
+        });
+    }, 5000);
+    return () => window.clearTimeout(t);
+  }, [scan]);
 
   const selected = CHECK_KEYS.filter((k) => checks[k]);
 
@@ -455,6 +473,7 @@ function ScanPanel({ allowPrivate, onMonitored, readOnly }: { allowPrivate: bool
     try {
       const r = await api.scan({ target: target.trim(), checks: selected, ports: checks.ports ? ports : undefined });
       setReport(r.report);
+      setScan(r);
     } catch (e) {
       setErr({ msg: e instanceof Error ? e.message : String(e), blocked: e instanceof ApiError && e.blocked });
     } finally {
@@ -544,16 +563,32 @@ function ScanPanel({ allowPrivate, onMonitored, readOnly }: { allowPrivate: bool
         <ScanResult
           report={report}
           action={
-            !readOnly && (
-              <span className="panel-aside-row">
-                {monitorMsg && <span className="small muted">{monitorMsg}</span>}
+            <span className="panel-aside-row">
+              {scan?.saved && (
+                <>
+                  <a className="btn small-btn" href={api.reportUrl(scan.id)} target="_blank" rel="noreferrer">
+                    Report
+                  </a>
+                  <a className="btn small-btn" href="#/security">
+                    History
+                  </a>
+                </>
+              )}
+              {!readOnly && monitorMsg && <span className="small muted">{monitorMsg}</span>}
+              {!readOnly && (
                 <button type="button" className="btn small-btn" onClick={monitor} disabled={monitorMsg?.startsWith("Now monitoring")}>
                   Monitor this target
                 </button>
-              </span>
-            )
+              )}
+            </span>
           }
         />
+      )}
+      {report && !busy && scan && (
+        <>
+          <h3 className="chart-title">Security</h3>
+          <SecurityFindings security={scan.security} />
+        </>
       )}
     </Panel>
   );

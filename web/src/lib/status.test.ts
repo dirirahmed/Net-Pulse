@@ -24,6 +24,7 @@ describe("parseRoute", () => {
     expect(parseRoute("#alerts")).toBe("alerts");
     expect(parseRoute("#/analysis")).toBe("analysis");
     expect(parseRoute("#/network")).toBe("network");
+    expect(parseRoute("#/security")).toBe("security");
     expect(parseRoute("")).toBe("dashboard");
     expect(parseRoute("#/nope")).toBe("dashboard");
   });

@@ -13,6 +13,7 @@ import (
 	"github.com/dirirahmed/Net-Pulse/internal/fingerprint"
 	"github.com/dirirahmed/Net-Pulse/internal/intel"
 	"github.com/dirirahmed/Net-Pulse/internal/models"
+	"github.com/dirirahmed/Net-Pulse/internal/report"
 	"github.com/dirirahmed/Net-Pulse/internal/result"
 	"github.com/dirirahmed/Net-Pulse/internal/security"
 )
@@ -69,6 +70,7 @@ func (s *Server) securityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/scans/compare", s.handleCompareScans)
 	mux.HandleFunc("GET /api/scans/{id}", s.handleGetScan)
 	mux.HandleFunc("DELETE /api/scans/{id}", s.handleDeleteScan)
+	mux.HandleFunc("GET /api/scans/{id}/report", s.handleScanReport)
 	mux.HandleFunc("GET /api/intel/status", s.handleIntelStatus)
 	mux.HandleFunc("GET /api/intel/summary", s.handleIntelSummary)
 	mux.HandleFunc("GET /api/intel/cves", s.handleIntelCVEs)
@@ -381,4 +383,77 @@ func (s *Server) handleIntelSync(w http.ResponseWriter, r *http.Request) {
 	}
 	s.intel.SyncNow()
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "syncing"})
+}
+
+// WithVersion sets the build version shown in reports.
+func (s *Server) WithVersion(v string) *Server {
+	s.version = v
+	return s
+}
+
+// handleScanReport renders a saved scan as a standalone HTML report, with the
+// device's current state and the change since the previous scan of the same
+// host. ?download=1 makes the browser save it instead of showing it.
+func (s *Server) handleScanReport(w http.ResponseWriter, r *http.Request) {
+	if !s.requireScans(w) {
+		return
+	}
+	own := owner(r)
+	rec, data, sec, ok := s.loadScan(r.Context(), w, r.PathValue("id"), own)
+	if !ok {
+		return
+	}
+	d := report.Data{Generated: time.Now(), Version: s.version, Demo: s.demo, Scan: rec.ScanSummary, Report: data.Report, Security: sec}
+	if snap, ok := s.src.Snapshot(); ok {
+		sys := &report.System{
+			Host: s.src.Host(), Uptime: time.Duration(snap.UptimeSeconds) * time.Second, Health: s.src.Health(),
+			CPU: snap.CPU, Memory: snap.Memory, GPU: snap.GPU, Disks: snap.Disks, Alerts: s.activeAlerts(),
+		}
+		if a, ok := s.collectAnalysis(r.Context()); ok {
+			sys.Summary = a.report.Summary
+		}
+		d.System = sys
+	}
+	if prev, ok := s.previousScan(r.Context(), rec, own); ok {
+		var pd storedScan
+		if json.Unmarshal(prev.Data, &pd) == nil {
+			psec := s.analyze(r.Context(), pd.Report, pd.Services)
+			diff := security.Compare(
+				security.Snapshot{Report: pd.Report, Services: pd.Services, Security: psec},
+				security.Snapshot{Report: data.Report, Services: data.Services, Security: sec},
+			)
+			d.Previous, d.Diff = &prev.ScanSummary, &diff
+		}
+	}
+	out, err := report.Render(d)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "the report could not be rendered")
+		return
+	}
+	disposition := "inline"
+	if r.URL.Query().Get("download") == "1" {
+		disposition = "attachment"
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Disposition", disposition+`; filename="`+report.Filename(d)+`"`)
+	// The report is static: no scripts, no outside resources.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(out)
+}
+
+// previousScan finds the last scan of the same host before rec.
+func (s *Server) previousScan(ctx context.Context, rec models.ScanRecord, own string) (models.ScanRecord, bool) {
+	list, err := s.scans.ListScans(ctx, own, maxScanList)
+	if err != nil {
+		return models.ScanRecord{}, false
+	}
+	for _, sum := range list { // newest first
+		if sum.ID != rec.ID && strings.EqualFold(sum.Host, rec.Host) && sum.Time.Before(rec.Time) {
+			prev, err := s.scans.GetScan(ctx, sum.ID, own)
+			return prev, err == nil
+		}
+	}
+	return models.ScanRecord{}, false
 }

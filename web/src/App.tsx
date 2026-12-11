@@ -7,6 +7,7 @@ import {
   IconPerformance,
   IconProcesses,
   IconSettings,
+  IconShield,
   Logo,
 } from "./components/icons";
 import { Banner } from "./components/ui";
@@ -19,6 +20,7 @@ import { Alerts } from "./pages/Alerts";
 import { Analysis } from "./pages/Analysis";
 import { Dashboard } from "./pages/Dashboard";
 import { Network } from "./pages/Network";
+import { Security } from "./pages/Security";
 import { Performance } from "./pages/Performance";
 import { Processes } from "./pages/Processes";
 import { Settings } from "./pages/Settings";
@@ -29,6 +31,7 @@ const NAV: { route: Route; label: string; Icon: ComponentType }[] = [
   { route: "dashboard", label: "Dashboard", Icon: IconDashboard },
   { route: "performance", label: "Performance", Icon: IconPerformance },
   { route: "network", label: "Network", Icon: IconNetwork },
+  { route: "security", label: "Security", Icon: IconShield },
   { route: "analysis", label: "Analysis", Icon: IconAnalysis },
   { route: "processes", label: "Processes", Icon: IconProcesses },
   { route: "alerts", label: "Alerts", Icon: IconAlerts },
@@ -138,6 +141,7 @@ export function App() {
           (sys ? <Dashboard system={sys} /> : !system.error && <p className="muted page">Collecting the first sample…</p>)}
         {route === "performance" && <Performance intervalMs={intervalMs} />}
         {route === "network" && <Network readOnly={demo} />}
+        {route === "security" && <Security readOnly={demo} />}
         {route === "analysis" && <Analysis />}
         {route === "processes" && <Processes />}
         {route === "alerts" && <Alerts />}

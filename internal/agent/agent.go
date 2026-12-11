@@ -132,7 +132,7 @@ func Run(ctx context.Context, args []string, stderr io.Writer) error {
 	})
 	log.Info("vulnerability intelligence", "enabled", intelSvc.Enabled(), "nvdKey", nvdKey != "")
 
-	handler := api.New(mon, cfgStore, static, log).WithNetwork(nw).WithIntel(intelSvc).WithDemo(*demo)
+	handler := api.New(mon, cfgStore, static, log).WithNetwork(nw).WithIntel(intelSvc).WithDemo(*demo).WithVersion(Version)
 	if scanStore != nil {
 		handler.WithScans(scanStore)
 	}

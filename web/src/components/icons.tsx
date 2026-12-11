@@ -36,6 +36,14 @@ export const IconPerformance = (p: IconProps) => (
   </Svg>
 );
 
+/** A shield: security intelligence. */
+export const IconShield = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 3 5 6v5c0 4.4 2.9 8.3 7 9.5 4.1-1.2 7-5.1 7-9.5V6l-7-3Z" />
+    <path d="m9 12 2 2 4-4" />
+  </Svg>
+);
+
 /** Three linked nodes: monitored hosts. */
 export const IconNetwork = (p: IconProps) => (
   <Svg {...p}>

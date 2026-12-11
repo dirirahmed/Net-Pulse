@@ -342,3 +342,35 @@ func TestScanWithoutHistoryStillAnalyses(t *testing.T) {
 		t.Errorf("history unavailable: %d", rec.Code)
 	}
 }
+
+func TestScanReport(t *testing.T) {
+	h, n, _, _ := newSecurityServer(t, false)
+	n.outcome = outcome("8.2p1", 22, 3389)
+	do(t, h, "POST", "/api/scan", `{"target": "example.com"}`, jsonHeader)
+	n.outcome = outcome("8.2p1", 22)
+	n.outcome.Report.StartedAt = time.Now().Add(time.Hour)
+	do(t, h, "POST", "/api/scan", `{"target": "example.com"}`, jsonHeader)
+
+	rec := do(t, h, "GET", "/api/scans/2/report", "", nil)
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("status %d type %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") {
+		t.Errorf("csp = %q", csp)
+	}
+	if cd := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(cd, "inline;") || !strings.Contains(cd, "netpulse-report-example.com-") {
+		t.Errorf("disposition = %q", cd)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"Security report: example.com", "CVE-2023-38408", "Changes since the previous scan", "1 port closed", "<h2>Device</h2>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("report missing %q", want)
+		}
+	}
+	if rec := do(t, h, "GET", "/api/scans/1/report?download=1", "", nil); !strings.HasPrefix(rec.Header().Get("Content-Disposition"), "attachment;") {
+		t.Error("download=1 should make it an attachment")
+	}
+	if rec := do(t, h, "GET", "/api/scans/1/report", "", nil); strings.Contains(rec.Body.String(), "Changes since") {
+		t.Error("the first scan of a host has nothing to compare with")
+	}
+}

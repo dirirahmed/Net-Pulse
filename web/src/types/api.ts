@@ -247,6 +247,13 @@ export interface Config {
     sustainedCpu: { averagePercent: number; windowMinutes: number };
   };
   network: NetworkConfig;
+  intel: IntelConfig;
+}
+
+export interface IntelConfig {
+  enabled: boolean;
+  cveDays: number;
+  refreshHours: number;
 }
 
 export interface NetTargetConfig {
@@ -524,5 +531,182 @@ export interface ScanReport {
 }
 
 export interface ScanResponse {
+  /** 0 when scan history is unavailable. */
+  id: number;
+  saved: boolean;
   report: ScanReport;
+  security: SecurityReport;
+}
+
+// ---- Security (internal/fingerprint, internal/security, internal/intel) ----
+
+export type FindingTier = "exposure" | "configuration" | "version_match" | "known_exploited";
+export type FindingSeverity = "critical" | "high" | "medium" | "low" | "info";
+
+export interface IdentifiedService {
+  port: number;
+  protocol: string;
+  product?: string;
+  name?: string;
+  version?: string;
+  cpes?: string[];
+  source: "banner" | "http-header";
+  evidence: string;
+  confidence: "high" | "medium" | "low";
+}
+
+export interface CVERef {
+  id: string;
+  severity: string;
+  score: number | null;
+  kev: boolean;
+  ransomware?: boolean;
+  kevDue?: string;
+  summary: string;
+  published: string;
+  url: string;
+}
+
+export interface SecurityFinding {
+  id: string;
+  tier: FindingTier;
+  severity: FindingSeverity;
+  title: string;
+  port?: number;
+  service?: string;
+  evidence: string;
+  explanation: string;
+  remediation: string;
+  cves?: CVERef[];
+  moreCves?: number;
+  references?: string[];
+}
+
+export interface SecurityReport {
+  findings: SecurityFinding[];
+  services: IdentifiedService[];
+  notes: string[];
+  intelEnabled: boolean;
+  pendingLookups: number;
+  bySeverity: Partial<Record<FindingSeverity, number>>;
+  byTier: Partial<Record<FindingTier, number>>;
+}
+
+export interface ScanSummary {
+  id: number;
+  time: string;
+  target: string;
+  host: string;
+  openPorts: number;
+  findings: number;
+  worst?: FindingSeverity;
+}
+
+export interface ScanListResponse {
+  scans: ScanSummary[];
+}
+
+export interface ScanDiff {
+  sameHost: boolean;
+  openedPorts: number[];
+  closedPorts: number[];
+  serviceChanges: { port: number; before: string; after: string }[];
+  newFindings: SecurityFinding[];
+  resolvedFindings: SecurityFinding[];
+  changedFindings: { id: string; title: string; before: string; after: string }[];
+  other: string[];
+  summary: string;
+}
+
+export interface CompareResponse {
+  from: ScanSummary;
+  to: ScanSummary;
+  diff: ScanDiff;
+}
+
+export interface IntelSource {
+  source: "kev" | "nvd" | "advisories";
+  lastAttempt: string | null;
+  lastSuccess: string | null;
+  error?: string;
+  items: number;
+}
+
+export interface IntelStatus {
+  enabled: boolean;
+  available: boolean;
+  nvdKey: boolean;
+  sources: IntelSource[];
+  pendingLookups: number;
+}
+
+export interface IntelCount {
+  key: string;
+  count: number;
+}
+
+export interface IntelSummary {
+  days: number;
+  total: number;
+  bySeverity: IntelCount[] | null;
+  topCwes: IntelCount[] | null;
+  byWeek: IntelCount[] | null;
+  kevAdded: number;
+  kevVendors: IntelCount[] | null;
+  kevRansomware: number;
+  kevTotal: number;
+  criticalKev: number;
+}
+
+export interface IntelSummaryResponse {
+  status: IntelStatus;
+  summary: IntelSummary;
+}
+
+export interface CVERecord {
+  id: string;
+  published: string;
+  modified: string;
+  severity: string;
+  score: number | null;
+  vector?: string;
+  description: string;
+  cwes?: string[];
+  kev: boolean;
+  references?: string[];
+}
+
+export interface CVEListResponse {
+  cves: CVERecord[];
+  total: number;
+  days: number;
+}
+
+export interface KEVRecord {
+  cve: string;
+  vendor: string;
+  product: string;
+  name: string;
+  description: string;
+  action: string;
+  dateAdded: string;
+  dueDate: string;
+  ransomware: boolean;
+  cwes?: string[];
+}
+
+export interface KEVListResponse {
+  kev: KEVRecord[];
+  total: number;
+}
+
+export interface Advisory {
+  title: string;
+  link: string;
+  summary: string;
+  published: string;
+}
+
+export interface AdvisoryListResponse {
+  advisories: Advisory[];
 }
