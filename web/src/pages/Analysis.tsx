@@ -237,8 +237,8 @@ function AskPulse({ ai }: { ai: AIStatus }) {
             {inputError ? <span className="tone-text-critical">{inputError}</span> : <span />}
             <span className="muted">
               Answers use only Net-Pulse's measurements. Asking sends your question, the findings and usage figures, hardware names, top
-              program names and the status of monitored network targets by name (never their addresses, file paths or hostname) to
-              Anthropic.
+              program names, the status of monitored network targets by name and the findings of your last three security scans (never
+              addresses, banners, file paths or the hostname) to Anthropic.
             </span>
           </div>
         </>

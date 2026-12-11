@@ -1,15 +1,18 @@
 # Net-Pulse
 
-Net-Pulse is a local system-health, performance and network-diagnostics tool in one Go binary.
+Net-Pulse is a local system-health, performance, network-diagnostics and security-analysis tool in one Go binary.
 
 - **`netpulse serve`** runs a small agent that collects CPU, memory, GPU, disk, network and process telemetry, scores system health with transparent rules, raises threshold-based alerts, explains performance problems, and serves a React dashboard at `http://127.0.0.1:8787`.
 - **`netpulse scan <target>`** runs the network diagnostics engine once from the command line: DNS, port scan, TCP, a verifying TLS handshake and HTTP, with structured JSON output.
+- **Security analysis** identifies the software behind open ports from their banners, checks it against a local copy of the NIST NVD and CISA's Known Exploited Vulnerabilities catalog, and reports tiered findings that separate "reachable" from "possibly vulnerable" from "known exploited". Scans are saved, can be compared over time and export as an HTML/PDF report.
 
 Both share one codebase: the same engine that powers the CLI is a library the agent can call, and the agent's analysis and optional AI assistant ("Ask Pulse") sit on top of everything it measures.
 
 **[Live demo](https://netpulse-demo-vv4p.onrender.com/)** · **[Download](https://github.com/dirirahmed/Net-Pulse/releases/latest)** · The demo monitors the small cloud server it runs on and is read-only; it sleeps when idle, so the first visit can take about a minute to load.
 
-> **Telemetry stays on your machine by default.** The agent listens only on `127.0.0.1`. Its only outbound connections are to network targets you add yourself and, if you enable it, Ask Pulse. See [Privacy](#privacy).
+> **Telemetry stays on your machine by default.** The agent listens only on `127.0.0.1`. Its only outbound connections are to network targets you add or scan yourself and, if you enable them, the public vulnerability feeds and Ask Pulse. See [Privacy](#privacy).
+
+For how the pieces fit together (goroutines, data flows, storage, security model and design trade-offs) see **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
 ![Dashboard](docs/screenshots/dashboard-dark-1440.png)
 
@@ -40,6 +43,7 @@ _The screenshots were captured before PC Sentinel merged into Net-Pulse, so they
 - [Features](#features)
 - [Network diagnostics: `netpulse scan`](#network-diagnostics-netpulse-scan)
 - [Network monitoring](#network-monitoring)
+- [Security analysis](#security-analysis)
 - [Architecture](#architecture)
 - [Technology stack](#technology-stack)
 - [How telemetry is collected](#how-telemetry-is-collected)
@@ -132,6 +136,7 @@ go build -o bin\netpulse.exe .\cmd\netpulse
 - **Performance page.** Historical charts for CPU, memory, GPU, temperatures, network, disk I/O and drive fill level over 5m / 15m / 30m / 1h / 6h / 24h / 7d, with average and peak for the selected range and a hover crosshair and tooltip.
 - **Network page.** Add and remove monitored targets, see each one's status, response-time sparkline, 24-hour uptime and certificate expiry at a glance, drill into response-time and availability charts over 5m–7d with the last checks and their errors, and run on-demand diagnostics (DNS, ports, TCP, TLS, HTTP) with the full report shown as cards. A scanned host can be turned into a monitored target with one click.
 - **Network monitoring.** Hosts and URLs you configure are checked on a schedule with the diagnostics engine (DNS, TCP, TLS, HTTP), classified as up / degraded / down, stored with their timings, and alerted on when they go down, get slow, or their TLS certificate nears expiry. See [Network monitoring](#network-monitoring).
+- **Security page.** Status of the vulnerability feeds with a manual sync, 30-day trends (new CVEs by week and severity, most common weaknesses, vendors added to the exploited list), browsable recent CVEs, known exploited vulnerabilities and CISA advisories with search and filters, and the scan history with compare, report and delete. See [Security analysis](#security-analysis).
 - **Alerts.** Deterministic rules with sustain periods, hysteresis and cooldowns, shown with severity, timestamp, component and reason, plus stored alert history.
 - **Analysis.** Rule-based findings with evidence, explanations and recommendations, plus the optional Ask Pulse assistant. See [Performance analysis](#performance-analysis).
 - **Settings.** Refresh interval, history resolution and retention, alert cooldown, all thresholds, network monitoring (private targets, check interval, alerting and certificate thresholds), and theme (dark / light / system), editable in the UI and saved to a JSON config file.
@@ -144,6 +149,13 @@ go build -o bin\netpulse.exe .\cmd\netpulse
 - **TCP** - a real connection to the target port with duration, local/remote addresses and a classified failure reason.
 - **TLS** - a real, *verifying* handshake: negotiated version and cipher, ALPN, the certificate chain, expiry, and whether validation succeeded. Verification is never disabled to make a probe look successful.
 - **HTTP/HTTPS** - status code, total duration, time to first byte, the redirect chain, interesting response headers, and classified transport errors.
+
+**Security analysis (dashboard scans)**
+
+- **Service identification** - reads the banner each open port volunteers (SSH, FTP, SMTP, POP3, IMAP, MySQL/MariaDB) and the `Server` / `X-Powered-By` headers, and maps them to product, version and CPE with a confidence level. Nothing is sent to the service.
+- **Tiered findings** - exposure (risky service reachable), configuration (certificate, plain HTTP, version disclosure), version match (announced version inside a CVE's affected range) and known exploited (a match on CISA's KEV list), each with evidence, an explanation and a fix.
+- **Scan history and compare** - every dashboard scan is saved and re-analysed against current CVE data when opened; two scans can be diffed for opened and closed ports, version changes and new or resolved findings.
+- **Report** - a self-contained HTML report per scan (no scripts, print-ready), including changes since the previous scan of the same host and a device summary. Save it as PDF from the browser's print dialog.
 
 ## Network diagnostics: `netpulse scan`
 
@@ -221,6 +233,48 @@ Each check is classified:
 - **History.** Every check is written to the `net_checks` table with its status, DNS / connect / TLS / time-to-first-byte / response times, HTTP status and certificate days left. The last 60 checks per target are also kept in memory.
 - Changing a target's address starts its history view over; renaming it keeps it.
 
+## Security analysis
+
+Every scan you run from the Network page also runs a security analysis. It is built to be specific about what it knows: an open port, a version string and a confirmed vulnerability are different things, and Net-Pulse labels each finding with how strong its evidence is.
+
+| Tier | What it means | Example |
+| --- | --- | --- |
+| **Exposure** | A risky service is reachable. Not a vulnerability by itself. | RDP (3389), SMB (445), MySQL (3306), an unauthenticated Docker API (2375) |
+| **Configuration** | Measured directly by the scan. | Certificate invalid, expired or expiring in ≤ 14 days; site served over plain HTTP; server discloses its exact version |
+| **Version match** | The version the service announces is inside a CVE's affected range. The host *may* be affected: Linux distributions often backport fixes without changing the version string, so confirm the installed patch level. | `OpenSSH 8.2p1` matching CVEs listed for OpenSSH before 9.3 |
+| **Known exploited** | A version match on a CVE that CISA lists as exploited in the wild. Raised to at least high severity, with CISA's required action and any ransomware use. | A match on a KEV entry |
+
+**How it works.**
+
+1. The scan's open ports are connected to again and whatever the service sends first is read (up to 1 KB, 4 ports at a time, through the same target guard as every probe). HTTP headers come from the HTTP check.
+2. Banners are matched against product patterns (OpenSSH, Dropbear, vsftpd, ProFTPD, Exim, Postfix, nginx, Apache, IIS, PHP, MySQL, MariaDB and more) to get a product, a version and its CPE name. Control characters are stripped and evidence is capped at 160 characters.
+3. For each identified product with a version, the CVEs NVD lists for that CPE are looked up (cached for 24 hours) and matched against the version **locally**, using NVD's version ranges.
+4. Matches are cross-checked against the KEV catalog. Up to 8 CVEs per finding are shown, known exploited first, then by CVSS score.
+
+A service that hides its version is noted as "could not be checked", which is good practice rather than a problem. If a product's CVEs haven't been fetched yet, the scan returns right away and the Security section updates itself when the lookup finishes.
+
+**Vulnerability intelligence (opt-in).** Turn it on in **Settings → Vulnerability intelligence**. Net-Pulse then keeps a local copy of three public sources and refreshes each every `refreshHours` (default 24):
+
+| Source | Used for |
+| --- | --- |
+| [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | known-exploited findings, KEV browser and trends |
+| [NIST NVD CVE API 2.0](https://nvd.nist.gov/developers/vulnerabilities) | CVEs published in the last `cveDays` (default 30) for browsing and trends; per-product lookups for version matching |
+| [CISA cybersecurity advisories](https://www.cisa.gov/news-events/cybersecurity-advisories) | advisory list |
+
+The first NVD download takes about a minute. Without an API key the NVD allows 5 requests per 30 seconds, so Net-Pulse spaces requests 6 s apart. A free [NVD API key](https://nvd.nist.gov/developers/request-an-api-key) raises that limit; set it in the environment and requests go out 1 s apart:
+
+```powershell
+setx NVD_API_KEY "your-key"
+```
+
+Like the Anthropic key, it is read from the environment only, never stored, logged or sent to the browser. A failed refresh keeps the previous data and is retried after 15 minutes.
+
+**Scan history and compare.** Each dashboard scan is saved with its raw results. Opening a saved scan re-runs the analysis against the current CVE data, so a CVE published after the scan still shows up. On the **Security** page, tick two scans and press **Compare** to see ports opened or closed, version changes, and new, resolved or changed findings.
+
+**Report.** **Report** on a scan opens a standalone HTML page: severity summary, what each tier means, changes since the previous scan of the same host, every finding with its CVE table, identified services, scan details, a device summary and references. It contains no scripts and is served with `Content-Security-Policy: default-src 'none'`, because it shows text that came from the scanned server. **Ctrl+P → Save as PDF** exports it; **Download** saves the HTML.
+
+**What it doesn't do.** It doesn't exploit, log in to or fuzz anything, and it never claims a host is compromised. It sees only what a service announces from where the scan runs: filtered ports, services behind authentication and backported patches are invisible to it.
+
 ## Architecture
 
 ```
@@ -263,19 +317,25 @@ internal/
   probe/               dns, tcp, port scan, tls, http probes + error classification
   result/              structured diagnostic result types (pure data, JSON ready)
   safety/              target checks for callers that don't own the target
-  netwatch/            scheduled checks of network targets, their status and alerts
+  netwatch/            scheduled checks of network targets, on-demand scans and banner grabs
+  fingerprint/         software and version identification from banners and HTTP headers
+  intel/               NVD, CISA KEV and advisories client, sync service, CVE version matching
+  security/            tiered security findings for a scan, scan-to-scan diff
+  report/              standalone HTML security report
 deploy/
   demo-config.json     the public demo's settings and targets
 Dockerfile, render.yaml  container image and Render blueprint for the demo
 web/
   src/components/      charts (hand-written SVG), tiles, panels, status pills
-  src/pages/           Dashboard, Performance, Network, Analysis, Processes, Alerts, Settings
+  src/pages/           Dashboard, Performance, Network, Security, Analysis, Processes, Alerts, Settings
   src/hooks/           polling, hash routing, theme
   src/services/        typed API client
   src/types/           API response types
   src/lib/             formatting, sorting/filtering, chart math (unit-tested)
   embed.go             embeds web/dist into the Go binary
 ```
+
+The full picture, with data-flow diagrams for telemetry, monitoring, scans, intelligence and Ask Pulse, is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 Design notes:
 
@@ -378,8 +438,9 @@ Ask Pulse explains the analysis in plain language and answers follow-up question
 - basic hardware and current usage (OS version, CPU model and cores, RAM size, GPU names and usage, drive letters, sizes and free space);
 - the top 5 programs by CPU and by memory (names and usage only);
 - each monitored network target's status, reason code, consecutive failures, last response time, HTTP status, certificate days left and 24-hour uptime, **by name only**. A target with no name of its own is named after its address, so it is sent as *"Monitored target N"* instead. Network alerts are sent with a rewritten reason, because their stored reason quotes the raw error and with it resolved IP addresses.
+- the last three saved security scans, re-analysed with current CVE data: open ports, identified software and versions, and each finding's tier, severity, title, explanation, fix and CVEs (id, severity, CVSS, known-exploited). Scanned hosts are sent as *"Host A"*, *"Host B"*; targets, addresses, banners and URLs are not.
 
-The system prompt tells the model to base every statement on that data, quote the actual numbers, say when something wasn't measured, only report issues that appear in the findings or alerts, tell "this PC" problems from network problems (one target down vs. all of them), and never recommend registry edits, "optimizer" tools or disabling security software. Hostname, file paths, user names and monitored addresses are never sent.
+The system prompt tells the model to base every statement on that data, quote the actual numbers, say when something wasn't measured, only report issues that appear in the findings or alerts, tell "this PC" problems from network problems (one target down vs. all of them), and never recommend registry edits, "optimizer" tools or disabling security software. For security it spells out what each finding tier allows the model to claim: an open port is not a vulnerability, a version match means the host *may* be affected until the patch level is confirmed, it never says a host is hacked or compromised, and it never mentions a CVE that isn't in the data. Hostname, file paths, user names and monitored addresses are never sent.
 
 **Configure the API key.** The key is read from an environment variable on the machine running the agent. It is never written to disk by Net-Pulse, never logged and never sent to the browser.
 
@@ -442,6 +503,8 @@ Every alert records rule, component, target, severity, title, human-readable rea
 - Every `historyIntervalSeconds` (default 10 s) the buffered samples are **averaged into one SQLite row**. Peak CPU and GPU within the bucket are kept in separate columns, so short spikes still show as peaks. That is about 8,640 rows per day.
 - Drive fill level is written once per minute per drive.
 - Network checks are written one row per check per target.
+- Dashboard scans are written one row per scan (summary columns plus the raw report and identified services as JSON) and pruned with the rest after `retentionDays`.
+- Vulnerability intelligence is replaced on each refresh. CVEs older than `cveDays` are pruned unless a product lookup still uses them.
 - Ranges of 1h and longer are read from SQLite and bucketed server-side to about 300 points.
 - **Retention:** every hour, samples, drive rows, network checks and *resolved* alerts older than `retentionDays` (default 7, max 90) are deleted.
 - **What is stored:** numeric metrics, drive mount points, alert records, and for each network check its target id, status, timings, HTTP status, certificate days left and a one-line error. Process names, paths and command lines are **never** written to disk. Hostname is only shown live.
@@ -474,6 +537,25 @@ All endpoints are `GET` unless noted, return JSON, and are served only on the lo
 | `POST /api/targets/{id}/check` | Run the next check now (`202`) |
 | `POST /api/scan` | On-demand diagnostics: `{"target": "...", "checks": ["dns","ports","tcp","tls","http"], "ports": "22,80,443"}` → `{"report": ...}`, the same report as `netpulse scan -json`. Checks default to all and ports to the CLI's default list, at most 1024 ports. One scan at a time (`429` while busy); `422` with `"blocked": true` for refused targets |
 
+Security endpoints:
+
+| Endpoint | Returns |
+| --- | --- |
+| `POST /api/scan` | Now also returns `{"id", "saved", "security"}`: the saved scan's id and its security report (findings, identified services, notes, pending CVE lookups, counts by severity and tier) |
+| `/api/scans?limit=50` | Saved scans, newest first: time, target, open ports, finding count and worst severity |
+| `/api/scans/{id}` | One saved scan, re-analysed with current intel (`{"id", "saved", "report", "security"}`) |
+| `DELETE /api/scans/{id}` | Delete a saved scan (`204`) |
+| `/api/scans/compare?from=ID&to=ID` | Diff of two scans: opened/closed ports, service changes, new/resolved/changed findings, other changes, summary |
+| `/api/scans/{id}/report[?download=1]` | Standalone HTML report (`download=1` sends it as an attachment) |
+| `/api/intel/status` | Whether intelligence is on, per-source last sync / error / item count, pending product lookups |
+| `/api/intel/summary` | Status plus trends: CVEs by week, severity and CWE, KEV additions, vendors and ransomware counts |
+| `/api/intel/cves?severity=critical,high&q=&cwe=&kev=1&days=30&limit=50&offset=0` | Recent CVEs from the local copy |
+| `/api/intel/kev?q=&ransomware=1&days=90` | Known exploited vulnerabilities, newest first |
+| `/api/intel/advisories` | CISA advisories |
+| `POST /api/intel/sync` | Refresh all feeds now (`202`; `409` when intelligence is off) |
+
+Intel endpoints return `503` when the history database is unavailable. In demo mode, scans are scoped to each visitor by an `HttpOnly` cookie and `POST /api/intel/sync` is read-only (`403`).
+
 Ranges: `5m`, `15m`, `30m`, `1h`, `6h`, `24h`, `7d`. Before the first sample completes, telemetry endpoints return `503`. If the history database is unavailable, long ranges return `503` while live endpoints keep working.
 
 ```jsonc
@@ -502,7 +584,8 @@ Security hardening, since any web page can try to reach `localhost`:
 - CORS is not enabled.
 - Every `POST` and `PUT` endpoint requires `Content-Type: application/json`, which a cross-site form can't send.
 - Scans and monitored targets go through Net-Pulse's target guard, so a page or person using the API can't reach loopback, the LAN or cloud metadata addresses unless `allowPrivateTargets` is on.
-- The Anthropic API key stays in the agent's environment. No endpoint returns it.
+- The Anthropic and NVD API keys stay in the agent's environment. No endpoint returns them.
+- The security report is served with `default-src 'none'` and renders scanned-server text through `html/template` escaping.
 - Responses carry a strict CSP and `nosniff`.
 
 ## Configuration
@@ -524,6 +607,9 @@ Settings live in `%APPDATA%\NetPulse\config.json`. The file is optional: missing
 | `network.slowResponseMs` | `1500` | 50–60000 | |
 | `network.certExpiry` | `21` / `7` days | 1–365 | `warningDays` ≥ `criticalDays` |
 | `network.targets` | `[]` | up to 25 | `id` (lowercase letters, digits, dashes), `name`, `target` (anything `netpulse scan` accepts) |
+| `intel.enabled` | `false` | | Download vulnerability intelligence (always on in the demo) |
+| `intel.cveDays` | `30` | 7–120 | Window of recent CVEs kept for browsing and trends |
+| `intel.refreshHours` | `24` | 6–168 | How often each feed is refreshed |
 
 Command-line flags:
 
@@ -616,7 +702,14 @@ What the tests cover:
 - **api, analysis with network targets:** network findings on `/api/analysis` (with certificate days kept from an earlier check), the empty-targets note, and Ask Pulse privacy: an internal hostname, an IP from a raw error, `dial tcp` text and an unnamed target's domain never reach the model, user-chosen names do, unnamed targets become *"Monitored target N"*, and network alerts are rewritten.
 - **api, network endpoints:** target list with uptime and without history, adding (id derivation and de-duplication, validation, the target limit, guard refusals with `"blocked": true`, content-type enforcement), deleting, history ranges and errors, check-now, scan request parsing and defaults, the 1024-port cap, busy and blocked scans, network alerts merged into `/api/system` and `/api/alerts` most severe first, and settings changes reaching the network monitor.
 - **api, analysis endpoints:** `/api/analysis` built from series data, graceful degradation without history or processes, AI status reporting, `/api/ai/ask` disabled / success / validation / history sanitising / upstream errors, and that the hostname never reaches the model.
-- **frontend** (Vitest): formatting (including `null` → "Unavailable"), process filtering and sorting (unmeasured CPU always last), chart math (nice axis maxima in decimal and binary units, gaps in lines, nearest-point hover), status-tone mapping and hash routing; analysis status tones, metric rows (unavailable stays "Unavailable"), question validation and chat-history building; network status and uptime tones (uptime never rounds up to 100%), millisecond formatting, certificate thresholds, response sparklines with gaps for failed checks, per-bucket availability, target input validation, open-ports-first sorting and the scan verdict.
+- **fingerprint:** banner parsing for each supported product (including Ubuntu-style suffixes and MariaDB behind the MySQL handshake), HTTP header parsing, control-character stripping and length caps, and real-socket grabs of service greetings over loopback.
+- **intel:** version comparison (numeric and alphabetic tokens, `8.2` vs `8.2p1`), the CPE range rules (start/end, inclusive/exclusive, unbounded never matches), NVD, KEV and RSS parsing from upstream-format fixtures (rejected CVEs dropped, CVSS v4 > v3.1 > v3.0 > v2), the client's paging, 6 s request spacing, API-key header, 120-day windows and rate-limit handling against an `httptest` NVD, sync scheduling, the 15-minute retry back-off, keeping the last success on failure, the lookup queue's de-duplication and 24-hour cache, and the trend summary.
+- **security:** each exposure rule's "not a vulnerability" wording, TLS and HTTP configuration findings, no CVE finding without a version, KEV escalation to at least high with CISA's action, findings sorted most severe first, notes for hidden versions, pending lookups and intel off vs unavailable, and the scan diff (ports only compared where both scans looked).
+- **storage, security tables:** saving, listing and deleting scans scoped by owner, CVE search by severity, CWE and KEV with `LIKE` escaping, and pruning that keeps CVEs a product lookup still references.
+- **report:** escaping of hostile banner text (`<script>` stays text), optional sections, and safe file names.
+- **api, security endpoints:** scans saved with findings, re-analysis when new intel arrives, compare, the report with its CSP and download header, per-visitor scan history in demo mode and none locally, the intel endpoints and their filters, demo sync refused, settings changes waking the intel service, and scans when history is unavailable.
+- **api, Ask Pulse security context:** the last scans reach the model newest first as "Host A" with tiers and CVEs, while targets and raw banners never do; and the system prompt keeps its anti-overclaiming security rules.
+- **frontend** (Vitest): formatting (including `null` → "Unavailable"), process filtering and sorting (unmeasured CPU always last), chart math (nice axis maxima in decimal and binary units, gaps in lines, nearest-point hover), status-tone mapping and hash routing; analysis status tones, metric rows (unavailable stays "Unavailable"), question validation and chat-history building; network status and uptime tones (uptime never rounds up to 100%), millisecond formatting, certificate thresholds, response sparklines with gaps for failed checks, per-bucket availability, target input validation, open-ports-first sorting and the scan verdict; severity tones, tier grouping and ordering, feed status labels, bar widths and the two-scan selection cap.
 
 ## Performance of the agent itself
 
@@ -665,6 +758,7 @@ Design choices that keep overhead low:
 - **No process termination** or any other system modification, by design.
 - **Analysis thresholds are fixed** rules of thumb and are not yet configurable in Settings. Process CPU findings are point-in-time readings.
 - **Ask Pulse** depends on an external service and its answers come from a language model: they are grounded in Net-Pulse's data but can still be imperfect. Treat them as explanations, not guarantees.
+- **Security analysis** sees only what services announce from the scanning host. Version matches can be false positives where distributions backport fixes, and services that hide their version or sit behind a filter can't be assessed. Only the listed banner protocols and HTTP headers are fingerprinted, and only TCP is scanned.
 - Per-process GPU, disk and network usage aren't shown.
 - History averages hide spikes shorter than the bucket, except for CPU and GPU, which keep bucket peaks. Memory peak for long ranges is the peak of the bucket averages.
 - Single user and single machine. Binding to a non-loopback address is possible, but there is no authentication, so it isn't recommended.
@@ -675,10 +769,11 @@ Design choices that keep overhead low:
 - **Ask Pulse is the only feature that sends data off the machine**, and only when an API key is set *and* you ask a question. Each question sends the data listed in [Ask Pulse](#ask-pulse-ai-assistant) to the Anthropic API. The hostname, file paths, monitored target addresses and the history database are never sent. Leave `ANTHROPIC_API_KEY` unset to keep Net-Pulse fully offline.
 - The API is loopback-only by default, with host-header checks.
 - Throughput monitoring reads per-interface byte counters only. It never captures or inspects packets, connections, hostnames or URLs.
-- **Network targets are the agent's only other outbound connections**, and only to the hosts you add. Requests identify themselves with the `net-pulse/2.0` user agent.
+- **Network targets and scans are the agent's other outbound connections**, and only to the hosts you add or scan. Requests identify themselves with the `net-pulse/2.0` user agent.
+- **Vulnerability intelligence** is off until you turn it on. It then downloads public feeds from `cisa.gov` and `services.nvd.nist.gov`. Product lookups send the NVD the name of detected software (for example `cpe:2.3:a:openbsd:openssh`), never the host it was found on.
 - The history database holds numeric metrics, drive mount points and alert records. Process names and paths appear live in the UI but are never persisted.
 - Deleting `%APPDATA%\NetPulse` removes all stored data.
-- Any off-device feature is opt-in and clearly labelled: Ask Pulse, and checks of the network targets you configure.
+- Any off-device feature is opt-in and clearly labelled: Ask Pulse, vulnerability intelligence, and checks of the network targets you configure or scan.
 
 ## Roadmap
 

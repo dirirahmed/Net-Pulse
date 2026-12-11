@@ -123,6 +123,12 @@ func TestAskSendsGroundedRequestAndParsesAnswer(t *testing.T) {
 	if got.Model != "claude-test" || got.MaxTokens <= 0 || !strings.Contains(got.System, "Never invent measurements") {
 		t.Errorf("request = model %q max_tokens %d", got.Model, got.MaxTokens)
 	}
+	// The security rules keep answers from overstating what a scan proves.
+	for _, rule := range []string{"not a vulnerability by itself", "may be affected", "backport", "Never say a host is hacked", "Never mention a CVE that is not in the data"} {
+		if !strings.Contains(got.System, rule) {
+			t.Errorf("system prompt lost the security rule %q", rule)
+		}
+	}
 	if len(got.Messages) != 3 || got.Messages[0].Role != "user" || got.Messages[1].Role != "assistant" || got.Messages[2].Role != "user" {
 		t.Fatalf("messages = %+v", got.Messages)
 	}

@@ -9,6 +9,7 @@ export const SUGGESTED_QUESTIONS = [
   "Is my PC CPU or GPU limited?",
   "What should I fix first?",
   "What can I do to improve performance?",
+  "Is anything on my last scan actually vulnerable?",
 ];
 
 export const MAX_QUESTION_CHARS = 1000;

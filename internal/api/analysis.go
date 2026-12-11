@@ -164,7 +164,9 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "first sample not collected yet; retry shortly")
 		return
 	}
-	ans, err := s.ai.Ask(r.Context(), ai.Question{Text: question, History: sanitizeHistory(req.History), Data: s.aiContext(d)})
+	data := s.aiContext(d)
+	data.Security = s.securityForAI(r.Context(), owner(r))
+	ans, err := s.ai.Ask(r.Context(), ai.Question{Text: question, History: sanitizeHistory(req.History), Data: data})
 	if err != nil {
 		status := http.StatusBadGateway
 		switch {
